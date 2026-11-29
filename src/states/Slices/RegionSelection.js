@@ -8,7 +8,6 @@ const RegionSelection = (set, get) => {
 
   // Function to clear the selected region and reset state
   const clearSelected = (callback) => {
-    const { defaultPrompt } = get();
     set({ 
       selected: null,
       region: null, 
@@ -25,13 +24,9 @@ const RegionSelection = (set, get) => {
       selectedGenesetMembership: [],
       query: "",
       showQuery: false,
-      showPromptEditor: false,
       summaryLoading: false,
       request_id: null,
       regionSummary: "",
-      abstracts: [],
-      prompt: defaultPrompt,
-      abstractsIncluded: true,
       currentPreferred: null,
       powerData: null,
     }, false, { type: 'selected/clear' });

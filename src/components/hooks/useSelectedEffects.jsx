@@ -65,9 +65,14 @@ function useSelectedEffects() {
     }
   }, [selectedNarration, selectedNarration?.genesets, generateQuery, regionSummary]);
 
-  // Generate summary when query changes
+  // Generate summary when query changes. Each query is requested at most once per selected region:
+  // a failed request leaves regionSummary empty, and without this guard that state change would
+  // re-trigger the effect and re-send the request in a loop (hammering the API while it is failing).
+  const attemptedQueryRef = useRef(null);
+  useEffect(() => { attemptedQueryRef.current = null; }, [selected]);
   useEffect(() => {
-    if (!!query && !regionSummary) {
+    if (!!query && !regionSummary && attemptedQueryRef.current !== query) {
+      attemptedQueryRef.current = query;
       generateSummary(selectedRef.current);
     }
   }, [query, generateSummary, regionSummary]);

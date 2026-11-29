@@ -128,10 +128,9 @@ function fetchSingleRegionFactorOverlap({region, factorExclusion = []}) {
 /* Narrations */
 /* ================================================================ */
 
-const fetchRegionSetNarration = (query, prompt = null) => {
+const fetchRegionSetNarration = (query) => {
   const url = `${baseAPIUrl}/api/pubmedSummary/pubmed_region_set_summary`
   const postBody = {query}
-  prompt && (postBody["prompt"] = prompt)
   return axios({
     method: "POST",
     url: url,
@@ -264,17 +263,14 @@ function fetchRegionSetFromFactor(factor, maxRegions=null) {
 }
 
 /**
- * Fetches a summary based on provided query, narration and prompt
+ * Fetches a summary for a query. The server chooses the prompt; only the query is sent.
  * @param {string} query - The generated query string
- * @param {object} narration - The narration object with path details
- * @param {string} prompt - The prompt template to use
- * @param {string} customUrl - Optional override URL
- * @returns {Promise} - Promise resolving to summary data or null
+ * @returns {Promise} - Promise resolving to summary data or null (e.g. when the LLM backend is unavailable)
  */
-const fetchSummaryFromQuery = (query, narration, prompt) => {
+const fetchSummaryFromQuery = (query) => {
   const url = `${baseAPIUrl}/api/pubmedSummary/pubmed_summary`;
   
-  if (!query || !prompt) {
+  if (!query) {
     return Promise.resolve(null);
   }
   
@@ -283,13 +279,9 @@ const fetchSummaryFromQuery = (query, narration, prompt) => {
     headers: {
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({
-      query,
-      narration,
-      prompt
-    })
+    body: JSON.stringify({ query })
   })
-  .then(res => res.json())
+  .then(res => res.ok ? res.json() : null) // e.g. 503 when the LLM backend is unavailable
   .then(data => data)
   .catch(err => {
     console.error(err);

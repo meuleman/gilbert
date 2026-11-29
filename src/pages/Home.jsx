@@ -197,7 +197,6 @@ function Home() {
     saveSet,
     activeGenesetEnrichment,
     setRegionSetNarration,
-    setRegionSetAbstracts,
     activeRegions,
     filteredActiveRegions,
     activeFilters
@@ -611,8 +610,7 @@ function Home() {
 
   const clearRegionSetSummaries = useCallback(() => {
     setRegionSetNarration("")
-    setRegionSetAbstracts([])
-  }, [setRegionSetAbstracts, setRegionSetNarration])
+  }, [setRegionSetNarration])
 
   const regionSetStateRef = useRef({ activeFilters, activeRegions, filteredActiveRegions });
   useEffect(() => {

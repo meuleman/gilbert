@@ -4,7 +4,6 @@ const HoverSummaryGeneration = (set, get) => {
     const {generateSummaryFromQuery} = get();
     set({
       regionSummary: "", 
-      abstracts: [],
       summaryLoading: true
     })
 
@@ -15,7 +14,6 @@ const HoverSummaryGeneration = (set, get) => {
       }
       set({
         regionSummary: data.summary.replace(/^"(.*)"$/, '$1'),
-        abstracts: data.results,
         request_id: data.request_id,
         summaryLoading: false,
       })
