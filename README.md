@@ -17,7 +17,7 @@ The system uses a 2D Hilbert curve genome map along with a traditional 1D genome
 
 ## Installation
 
-Install dependencies and start the development server:
+Install dependencies and start the development server (it listens on localhost only):
 
 ```bash
 npm install
@@ -48,8 +48,9 @@ If you encounter issues with large bundle sizes, consider using [webpack-bundle-
 
 ## API & Data Setup
 
-The primary API which provides genomic data is documented separately.  
-Refer to the API repository ([gilbertAPI](#)) for detailed setup instructions.
+The primary API which provides genomic data and the narrative summaries lives in a separate repository,
+[gilbertAPI](https://github.com/meuleman/gilbertAPI). Set `VITE_API_URL` (for example in `.env.local`) to the address of
+the API you want the app to use.
 
 ## Overview
 
