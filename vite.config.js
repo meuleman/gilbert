@@ -12,13 +12,13 @@ import analyzer from 'vite-bundle-analyzer';
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // Dev server only (`npm run dev`). NEVER expose it to the internet or run it as a service: it can read
+  // files and, in this old Vite version, be made to run commands. It listens on localhost; to use it on a
+  // remote machine, tunnel: ssh -L 5173:localhost:5173 <host>
   server: {
-    host: '0.0.0.0',
-    port: 5173,             // adjust if needed
-    strictPort: true,       // fail if 5173 is taken
-
-    allowedHosts: true
-    //allowedHosts: ['.amazonaws.com']
+    host: '127.0.0.1',
+    port: 5173,
+    strictPort: true,
   },
   build: {
     target: "esnext", // Needed so that build can occur with the top-level 'await' statements
