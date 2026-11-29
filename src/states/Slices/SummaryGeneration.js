@@ -45,8 +45,10 @@ const SummaryGeneration = (set, get) => {
       return `${d.field?.field} ${prefix} ${enrocc} ${resolution}`
     })
 
-    let genes = narration.genes ? narration.genes.map(d => d.in_gene ? `GENE_OVL ${d.name}` : `GENE_ADJ ${d.name}`) : []
-    let geneNames = narration.genes ? narration.genes.map(d => d.name) : []
+    // keep only genes that have a real name (entries without one used to be sent as "GENE_OVL None")
+    const validGenes = (narration.genes || []).filter(d => typeof d.name === "string" && d.name.trim() !== "" && !["none", "null", "undefined", "nan"].includes(d.name.trim().toLowerCase()))
+    let genes = validGenes.map(d => d.in_gene ? `GENE_OVL ${d.name}` : `GENE_ADJ ${d.name}`)
+    let geneNames = validGenes.map(d => d.name)
     // // Sort genesets by p-value (region set p-values) and take top 3
     // let filteredGenesets = narration.genesets?.filter(d => d.p).sort((a,b) => a.p - b.p)?.slice(0, 3)
     // // If no genesets with p-values, take first 3 genesets
