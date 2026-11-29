@@ -1,24 +1,22 @@
 const SelectedSummaryGeneration = (set, get) => {
   // generates summary for selected region
-  const generateSummary = (region, providedPrompt = null) => {
+  const generateSummary = (region) => {
     const { createKey, updateSnapshotAndState, generateSummaryFromQuery } = get();
     const regionKey = createKey(region);
     updateSnapshotAndState(regionKey, { 
       summaryLoading: true, 
       regionSummary: "", 
-      abstracts: [] 
     })
 
-    generateSummaryFromQuery(providedPrompt).then(data => {
+    generateSummaryFromQuery().then(data => {
       if(data === null) {
-        updateSnapshotAndState(regionKey, { regionSummary: null });
+        updateSnapshotAndState(regionKey, { summaryLoading: false, regionSummary: null });
         return;
       }
       updateSnapshotAndState(regionKey, { 
         summaryLoading: false, 
         request_id: data.request_id,
         regionSummary: data.summary.replace(/^"(.*)"$/, '$1'), 
-        abstracts: data.results,
       })
     });
   }

@@ -51,7 +51,6 @@ const SnapshotManagement = (set, get) => {
       request_id,
       regionSummary,
       summaryLoading,
-      abstracts,
       powerData,
       createKey,
     } = get();
@@ -74,7 +73,6 @@ const SnapshotManagement = (set, get) => {
       request_id,
       regionSummary,
       summaryLoading,
-      abstracts,
       powerData
     };
 
@@ -177,7 +175,6 @@ const SnapshotManagement = (set, get) => {
         request_id: snapshot.request_id,
         regionSummary: snapshot.regionSummary,
         summaryLoading: snapshot.summaryLoading,
-        abstracts: snapshot.abstracts,
         powerData: snapshot.powerData,
         currentSnapshot: snapshot
       });
