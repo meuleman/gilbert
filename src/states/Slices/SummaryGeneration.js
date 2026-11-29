@@ -59,16 +59,26 @@ const SummaryGeneration = (set, get) => {
     //   })
     // if(!fields.length && !genesets.length && !genes.length) return null;
 
-    // Sort genesets by p-value (region set p-values)
-    let filteredGenesets = narration.genesets?.filter(d => d.p).sort((a,b) => a.p - b.p)
-    // If no genesets with p-values (ie no region set), use all
-    let genesets = (filteredGenesets?.length > 0 ? filteredGenesets : narration.genesets)
-      ?.map(d => {
-        const term = d.geneset.split('_').slice(1).join(' ')
-        // only relevant genes are included as tags for the genesets
-        const termGenes = d.genes.filter(g => geneNames.includes(g))
-        return `GO ${term.toUpperCase()} (${termGenes.join(", ")})`
-      })
+    // Keep at most MAX_GENESETS genesets, most informative first. With region-set p-values, the most
+    // significant come first; otherwise the genesets shared by the most of the region's genes do (a
+    // geneset that several genes in the region belong to says more than one that a single gene does).
+    // This also keeps the query, and so the LLM cost, bounded: regions can have hundreds of genesets.
+    const MAX_GENESETS = 30
+    const withGenes = (narration.genesets || []).map(d => ({
+      geneset: d.geneset,
+      p: d.p,
+      // only relevant genes are included as tags for the genesets
+      termGenes: (d.genes || []).filter(g => geneNames.includes(g)),
+    }))
+    const havePValues = withGenes.some(d => d.p)
+    const ranked = (havePValues ? withGenes.filter(d => d.p) : [...withGenes]).sort((a, b) =>
+      havePValues
+        ? ((a.p ?? Infinity) - (b.p ?? Infinity)) || (b.termGenes.length - a.termGenes.length)
+        : b.termGenes.length - a.termGenes.length)
+    let genesets = ranked.slice(0, MAX_GENESETS).map(d => {
+      const term = d.geneset.split('_').slice(1).join(' ')
+      return `GO ${term.toUpperCase()} (${d.termGenes.join(", ")})`
+    })
     if(!fields.length && !genesets.length && !genes.length) return null;
 
     // Combine all parts with semicolons
