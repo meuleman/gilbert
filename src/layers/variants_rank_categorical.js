@@ -7,6 +7,9 @@ export default {
   labelName: "Categorical Variants",
   baseURL: `${constants.baseURLPrefix}/20240522`,
   orders: [14,14],
+  // 20240522 FAVOR ranked `.bytes` inherit the 1-based VCF position offset (+1 vs 0-based nucleotides).
+  // Remove once rebuilt with 0-based (pos - 1) indexing.
+  indexOffset: 1,
   renderer: "CanvasSimpleValue",
   fieldChoice: topValue,
   fieldColor: scaleOrdinal()

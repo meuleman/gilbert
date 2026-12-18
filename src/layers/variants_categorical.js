@@ -7,6 +7,10 @@ export default {
   labelName: "Categorical Variants",
   baseURL: `${constants.baseURLPrefix}/20240325`,
   orders: [14,14],
+  // 20240325 FAVOR `.bytes` were indexed using 1-based VCF positions relative to 0-based nucleotides
+  // (e.g. TP53 R175H ClinVar Pathogenic and BRAF V600E drug response sit at idx0+1).
+  // Remove once rebuilt with 0-based (pos - 1) indexing.
+  indexOffset: 1,
   renderer: "CanvasSimpleValue",
   fieldChoice: topValue,
   fieldColor: scaleOrdinal()

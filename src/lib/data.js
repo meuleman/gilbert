@@ -29,28 +29,51 @@ function Data({
       } catch(e) {
         return;
       }
+      if(!meta || meta.available === false) {
+        return;
+      }
       if(debug) {
         console.log("meta", meta)
       }
       let fields = meta.fields
-      
-      let fetches = joinedSegments.map(async d => {
-        return fetchOrder(layer, order, chromosome, meta, d.start, d.stop, cachebust)
-      })
-  
       let stride = meta.shape.length === 3 ? meta.shape[1] * meta.shape[2] : meta.shape[1] || 1
-  
+      let chromLen = meta.shape[0]
+      // Optional integer offset into chromosome `.bytes` indices (e.g. +1 for 1-based FAVOR builds)
+      let indexOffset = Number.isInteger(layer.indexOffset) ? layer.indexOffset : 0
+      let arrayType = numpyDtypeToTypedArray(meta.dtype)
+
+      let segmentRanges = joinedSegments.map(d => {
+        let fetchStart = Math.max(0, Math.min(chromLen, d.start + indexOffset))
+        let fetchStop = Math.max(fetchStart, Math.min(chromLen, d.stop + indexOffset))
+        return { fetchStart, fetchStop }
+      })
+
+      let fetches = segmentRanges.map(async ({ fetchStart, fetchStop }) => {
+        if (fetchStop <= fetchStart) {
+          return new arrayType(0)
+        }
+        return fetchOrder(layer, order, chromosome, meta, fetchStart, fetchStop, cachebust)
+      })
       
       try { // TODO is this try in the right place?
         let data = (await Promise.all(fetches)).flatMap((data,si) => {
           let jseg = joinedSegments[si]
+          let { fetchStart, fetchStop } = segmentRanges[si]
           if(debug) {
             console.log("jseg", jseg, si)
             console.log("fetched data", data)
             console.log("stride", stride)
           }
           return jseg.segments.map(p => {
-            let idx = (p.i - jseg.start) * stride
+            let shiftedI = p.i + indexOffset
+            if (shiftedI < fetchStart || shiftedI >= fetchStop) {
+              return {
+                ...p,
+                bytes: new arrayType(stride),
+                data: {}
+              }
+            }
+            let idx = (shiftedI - fetchStart) * stride
             let ret = {
               ...p,
               bytes: data.slice(idx, idx + stride),
