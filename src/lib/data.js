@@ -1,4 +1,3 @@
-import { json } from "d3-fetch"
 import { groups } from "d3-array"
 import { createSegments, joinSegments } from "./segments.js"
 
@@ -9,9 +8,15 @@ function Data({
   debug = false
 } = {}) {
   async function fetchData(layer, order, points, cachebust = 0) {
-    if(!points) return []
+    if(!points) {
+      let empty = []
+      empty.order = order
+      empty.metas = []
+      empty.layerStatusByChrom = {}
+      return empty
+    }
     let chromosomes = groups(points, d => d.chromosome)
-    let data = await Promise.all(chromosomes.map(async c => {
+    let results = await Promise.all(chromosomes.map(async c => {
       let chromosome = c[0]
       let cpoints = c[1]
       let segments = createSegments(cpoints)
@@ -27,32 +32,58 @@ function Data({
       try {
          meta = await fetchMeta(layer, order, chromosome, cachebust);
       } catch(e) {
-        return;
+        const status = e?.status === 404 ? "unavailable" : "failed"
+        return { chromosome, status, data: [], meta: null };
+      }
+      if(!meta || meta.available === false) {
+        return { chromosome, status: "unavailable", data: [], meta: null };
       }
       if(debug) {
         console.log("meta", meta)
       }
       let fields = meta.fields
-      
-      let fetches = joinedSegments.map(async d => {
-        return fetchOrder(layer, order, chromosome, meta, d.start, d.stop, cachebust)
-      })
-  
       let stride = meta.shape.length === 3 ? meta.shape[1] * meta.shape[2] : meta.shape[1] || 1
-  
+      let chromLen = meta.shape[0]
+      // Optional integer offset into chromosome `.bytes` indices (e.g. +1 for 1-based FAVOR builds)
+      let indexOffset = Number.isInteger(layer.indexOffset) ? layer.indexOffset : 0
+      let arrayType = numpyDtypeToTypedArray(meta.dtype)
+
+      let segmentRanges = joinedSegments.map(d => {
+        let fetchStart = Math.max(0, Math.min(chromLen, d.start + indexOffset))
+        let fetchStop = Math.max(fetchStart, Math.min(chromLen, d.stop + indexOffset))
+        return { fetchStart, fetchStop }
+      })
+
+      let fetches = segmentRanges.map(async ({ fetchStart, fetchStop }) => {
+        if (fetchStop <= fetchStart) {
+          return new arrayType(0)
+        }
+        return fetchOrder(layer, order, chromosome, meta, fetchStart, fetchStop, cachebust)
+      })
       
-      try { // TODO is this try in the right place?
+      try {
         let data = (await Promise.all(fetches)).flatMap((data,si) => {
           let jseg = joinedSegments[si]
+          let { fetchStart, fetchStop } = segmentRanges[si]
           if(debug) {
             console.log("jseg", jseg, si)
             console.log("fetched data", data)
             console.log("stride", stride)
           }
           return jseg.segments.map(p => {
-            let idx = (p.i - jseg.start) * stride
+            let shiftedI = p.i + indexOffset
+            if (shiftedI < 0 || shiftedI >= chromLen || shiftedI < fetchStart || shiftedI >= fetchStop) {
+              return {
+                ...p,
+                _status: "clipped",
+                bytes: new arrayType(stride),
+                data: {}
+              }
+            }
+            let idx = (shiftedI - fetchStart) * stride
             let ret = {
               ...p,
+              _status: "ok",
               bytes: data.slice(idx, idx + stride),
               data: {}
             }
@@ -76,17 +107,27 @@ function Data({
             return ret
           })
         })
-        return { data, meta };
+        return { chromosome, status: "ok", data, meta };
       } catch(e) {
         console.log("E", e)
+        return { chromosome, status: "failed", data: [], meta: null };
       }
       
     }))
 
-    data = data.filter(d => !!d)
-    let ret = data.flatMap(d => d.data)
+    let layerStatusByChrom = {}
+    let okResults = []
+    results.forEach(r => {
+      if (!r) return
+      layerStatusByChrom[r.chromosome] = r.status
+      if (r.status === "ok") {
+        okResults.push(r)
+      }
+    })
+    let ret = okResults.flatMap(d => d.data)
     ret.order = order
-    ret.metas = data.map(d => d.meta)
+    ret.metas = okResults.map(d => d.meta)
+    ret.layerStatusByChrom = layerStatusByChrom
     return ret
   }
 
@@ -100,12 +141,19 @@ function Data({
     return {}
   }
   
-  function fetchMeta(layer, order, chromosome, cachebust=0) {
+  async function fetchMeta(layer, order, chromosome, cachebust=0) {
     const burl = layer.baseURL || baseURL
     const dataset = layer.datasetName
     let url = `${burl}/${dataset}/${order}/${chromosome}.json?cachebust=${cachebust}`
     let options = maybeAuth(layer)
-    return json(url, options)
+    const response = await fetch(url, options)
+    if (!response.ok) {
+      const err = new Error(`${response.status} ${response.statusText}`.trim())
+      err.status = response.status
+      throw err
+    }
+    if (response.status === 204 || response.status === 205) return undefined
+    return response.json()
   }
 
   function fetchOrder(layer, order, chromosome, meta, from, to, cachebust = 0) {
@@ -163,11 +211,51 @@ function numpyDtypeToTypedArray(dtype) {
   }
 }
 
-function fetchBytes(url, from, to, options = {}) {
+async function fetchBytes(url, from, to, options = {}) {
   // the way this works, "to" is inclusive
-  let headers = options.headers || {}
+  const expectedLen = to - from + 1
+  if (expectedLen <= 0) {
+    return new ArrayBuffer(0)
+  }
+  let headers = options.headers instanceof Headers
+    ? Object.fromEntries(options.headers.entries())
+    : { ...(options.headers || {}) }
   headers["range"] = `bytes=${from}-${to}`
-  return fetch(url, { headers }).then(response => response.arrayBuffer())
+
+  const response = await fetch(url, { headers })
+  if (!response.ok) {
+    const err = new Error(`Byte range fetch failed (${response.status} ${response.statusText})`.trim())
+    err.status = response.status
+    throw err
+  }
+
+  if (response.status === 206) {
+    const contentRange = response.headers?.get?.("content-range")
+    if (contentRange) {
+      const match = contentRange.match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i)
+      if (!match || Number(match[1]) !== from || Number(match[2]) !== to) {
+        throw new Error(`Unexpected Content-Range "${contentRange}" for bytes=${from}-${to}`)
+      }
+    }
+  } else if (response.status === 200) {
+    if (from > 0) {
+      throw new Error(`Server returned full 200 response for non-zero byte range bytes=${from}-${to}`)
+    }
+    const contentLength = response.headers?.get?.("content-length")
+    if (contentLength !== null && contentLength !== undefined && Number(contentLength) !== expectedLen) {
+      throw new Error(`Unexpected Content-Length ${contentLength} for bytes=${from}-${to}`)
+    }
+  } else {
+    throw new Error(`Unexpected HTTP status ${response.status} for byte range bytes=${from}-${to}`)
+  }
+
+  const buffer = await response.arrayBuffer()
+  if (buffer.byteLength !== expectedLen) {
+    throw new Error(
+      `Byte range length mismatch for bytes=${from}-${to}: expected ${expectedLen}, got ${buffer.byteLength}`
+    )
+  }
+  return buffer
 }
 
 Data.fetchBytes = fetchBytes

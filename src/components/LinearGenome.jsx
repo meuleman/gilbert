@@ -457,54 +457,32 @@ const LinearGenome = ({
     renderPointsRef.current = points
   }, [center, targetRegions, dataOrder])
 
-  // TODO: please doublecheck
-  // when data changes, we want to match them to the current 1D points
+  // when data changes, match them to the current 1D points using an indexed lookup
+  // without mutating shared row objects or short-circuiting on first-row identity
   useEffect(() => {
     if(!renderPoints || !data) return;
     let missing = []
     let dataPoints = []
-    renderPoints.forEach(p => {
-      let d = data.find(d => d.chromosome == p.chromosome && d.i == p.i)
-      if(d && layer) {
-        d['layer'] = layer
+    const dataByKey = new Map()
+    for (let idx = 0; idx < data.length; idx++) {
+      const d = data[idx]
+      const key = `${d.chromosome}:${d.i}`
+      if (!dataByKey.has(key)) {
+        dataByKey.set(key, d)
       }
+    }
+    renderPoints.forEach(p => {
+      const d = dataByKey.get(`${p.chromosome}:${p.i}`)
       if(d) {
         dataPoints.push(d)
       } else {
         missing.push(p)
       }
     })
-    if(missing.length) {
-      // console.log("missing", missing)
-    }
-    // console.log("set data points")
     // if empty order, still show points without layer data
     const pointsToUse = dataPoints?.length ? dataPoints : missing;
-    // check if we need to update
-    if(pointsToUse?.length !== dataPointsRef.current?.length) {
-      setDataPoints(pointsToUse)
-      dataPointsRef.current = pointsToUse
-    } else {
-      if (
-        // checks for empty array of data points
-        (pointsToUse.length !== 0) &&
-        // checks if the first point is different from the previous iteration
-        (
-          !(
-            (pointsToUse[0].chromosome === dataPointsRef.current[0].chromosome) &&
-            (pointsToUse[0].i === dataPointsRef.current[0].i) &&
-            (pointsToUse[0].order === dataPointsRef.current[0].order)
-          ) || (
-            pointsToUse[0].data && !dataPointsRef.current[0].data
-          ) || (
-            pointsToUse[0].layer?.datasetName !== dataPointsRef.current[0].layer?.datasetName
-          )
-        )
-      ) {
-        setDataPoints(pointsToUse)
-        dataPointsRef.current = pointsToUse
-      }
-    }
+    setDataPoints(pointsToUse)
+    dataPointsRef.current = pointsToUse
   }, [data, renderPoints, layer])
   
   useEffect(() => {
@@ -548,28 +526,30 @@ const LinearGenome = ({
     return hd
   }, [width, dataOrder, activeRegions])
 
-  // reflects changes in hover on 2d map
+  // reflects changes in hover on 2d map (and refreshes when underlying dataPoints recover)
   useEffect(() => {
     let hd = processHover(hover)
     if(center && panning) {
       hd = processHover(center)
     }
+    if (hd) {
+      const matched = dataPoints.find(d => (
+        (d.chromosome === hd.chromosome) &&
+        (d.i === hd.i) &&
+        (d.order === hd.order)
+      ))
+      if (matched?.data) {
+        hd = { ...hd, data: matched.data }
+      }
+    }
     if(
       !(
         (hd?.chromosome === hoverDataRef.current?.chromosome) && 
         (hd?.i === hoverDataRef.current?.i) && 
-        (hd?.order === hoverDataRef.current?.order)
+        (hd?.order === hoverDataRef.current?.order) &&
+        (hd?.data === hoverDataRef.current?.data)
       )
     ) {
-      // collect data for point if not already found
-      if(!!hd && !hd?.data) {
-        let data = dataPoints.find(d => (
-          (d.chromosome === hd?.chromosome) &&
-          (d.i === hd?.i) &&
-          (d.order === hd?.order)
-        ))?.data
-        hd['data'] = data
-      }
       setHoverData(hd)
       hoverDataRef.current = hd
     }

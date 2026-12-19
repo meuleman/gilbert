@@ -7,6 +7,10 @@ export default {
   labelName: "aPC Variants",
   baseURL: `${constants.baseURLPrefix}/20240321`,
   orders: [14,14],
+  // 20240321 FAVOR `.bytes` were indexed using 1-based VCF positions relative to 0-based nucleotides
+  // (e.g. TP53 R175H at idx0=7675087 and BRAF V600E at idx0=140753335 sit at idx0+1).
+  // Remove once rebuilt with 0-based (pos - 1) indexing.
+  indexOffset: 1,
   renderer: "CanvasSimpleValue",
   // fieldChoice: topValue,
   fieldChoice: conservation,
