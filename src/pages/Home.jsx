@@ -64,6 +64,39 @@ import { linearGenomeHeight } from '../components/Constants/Constants'
 import initialRegions from '../data/initialRegions.json'
 
 const TOUR_STORAGE_KEY = 'gilbert-tour-seen'
+const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)'
+
+function getIsDesktopViewport() {
+  if (typeof window === 'undefined') return true
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia(DESKTOP_MEDIA_QUERY).matches
+  }
+  return window.innerWidth >= 1024
+}
+
+function useIsDesktopViewport() {
+  const [isDesktop, setIsDesktop] = useState(getIsDesktopViewport)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    if (typeof window.matchMedia === 'function') {
+      const mql = window.matchMedia(DESKTOP_MEDIA_QUERY)
+      const onChange = (event) => setIsDesktop(event.matches)
+      setIsDesktop(mql.matches)
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', onChange)
+        return () => mql.removeEventListener('change', onChange)
+      }
+      mql.addListener(onChange)
+      return () => mql.removeListener(onChange)
+    }
+    const onResize = () => setIsDesktop(window.innerWidth >= 1024)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  return isDesktop
+}
 
 /**
 BT ADDED IMPORTS
@@ -85,7 +118,7 @@ function randomRegionFromInitialSeeds() {
   return null
 }
 
-function Home() {
+function HomeDesktop() {
   const location = useLocation();
   const queryParams = new URLSearchParams(location.search);
   const initialRegionset = queryParams.get('regionset');
@@ -423,6 +456,7 @@ function Home() {
   }, [fill1DTrack, setRegion, scales, orderZoomScale, orderMin, width, height, setTransform, transform]);
 
   const handleChangeLocationViaGeneSearch = useCallback((selected) => {
+    if (!selected) return
     if (selected.gene) {
       zoomToCoordinateRange(selected.gene.chromosome, selected.gene.start, selected.gene.end)
     } else {
@@ -785,13 +819,7 @@ function Home() {
 
   return (
     <>
-      <div className="absolute lg:hidden top-0 left-0 w-dvw h-dvh bg-no-mobile-bg bg-center bg-white z-[9999]">
-        <div className="relative top-12 max-w-[90%] mx-auto p-6 bg-white rounded-3xl border-2 border-primary drop-shadow-2xl grid grid-cols-1 gap-6">
-          <p>Our application is not yet optimized for screens smaller than 1,024 pixels wide.</p>
-          <p>View our project on <a href="https://github.com/meuleman/gilbert" target="_blank" rel="noopener noreferrer" className="text-primary">GitHub</a> if you'd like to contribute to this!</p>
-        </div>
-      </div>
-      <div className="hidden lg:flex flex-col w-dvw h-dvh overflow-hidden z-0">
+      <div className="flex flex-col w-dvw h-dvh overflow-hidden z-0">
         <div className="grow-0">
           <div className="flex text-xs border-separator border-b-1">
             <div className="grow-0 border-separator border-r-1">
@@ -1017,10 +1045,6 @@ function Home() {
        */}
         <div className="fixed top-0 left-full opacity-0 pointer-events-none">
 
-          <GeneSearch
-            onSelect={handleChangeLocationViaGeneSearch}
-          />
-
           <LayerLegend
             data={data}
             hover={hover}
@@ -1163,6 +1187,23 @@ function Home() {
       />
     </>
   )
+}
+
+function Home() {
+  const isDesktop = useIsDesktopViewport()
+
+  if (!isDesktop) {
+    return (
+      <div className="absolute top-0 left-0 w-dvw h-dvh bg-no-mobile-bg bg-center bg-white z-[9999]">
+        <div className="relative top-12 max-w-[90%] mx-auto p-6 bg-white rounded-3xl border-2 border-primary drop-shadow-2xl grid grid-cols-1 gap-6">
+          <p>Our application is not yet optimized for screens smaller than 1,024 pixels wide.</p>
+          <p>View our project on <a href="https://github.com/meuleman/gilbert" target="_blank" rel="noopener noreferrer" className="text-primary">GitHub</a> if you&apos;d like to contribute to this!</p>
+        </div>
+      </div>
+    )
+  }
+
+  return <HomeDesktop />
 }
 
 export default Home

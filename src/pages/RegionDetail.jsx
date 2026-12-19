@@ -11,6 +11,8 @@ import { calculateCrossScaleNarrationInWorker, walkTree, findUniquePaths } from 
 import Data from '../lib/data';
 
 import { csnLayerList, csnLayers, variantLayers, countLayers } from '../layers'
+import NucleotideBadges from '../layers/order_14'
+import { selectOrder14CsnVariants, selectOrder14DetailData } from '../lib/order14Detail'
 
 import LogoNav from '../components/LogoNav';
 import CSNSentence from '../components/Narration/Sentence'
@@ -101,8 +103,17 @@ const RegionDetailContent = () => {
         setSelectedOrder(region.order);
       }
 
-      // fetch data for each layer
-      const matchingLayers = csnLayerList.filter(d => d.orders[0] <= region.order && d.orders[1] >= region.order)
+      // fetch data for each layer (include raw order-14 badge layers for detail view)
+      const orderMatchingLayers = csnLayerList.filter(d => d.orders[0] <= region.order && d.orders[1] >= region.order)
+      const candidateLayers = region.order == 14
+        ? [...NucleotideBadges.layers, ...orderMatchingLayers]
+        : orderMatchingLayers
+      const seenDatasetNames = new Set()
+      const matchingLayers = candidateLayers.filter(l => {
+        if (!l || seenDatasetNames.has(l.datasetName)) return false
+        seenDatasetNames.add(l.datasetName)
+        return true
+      })
       const layersDataResult = Promise.all(matchingLayers.map((layer) => {
         // console.log("layer", layer)
         if(layer.layers) {
@@ -186,33 +197,17 @@ const RegionDetailContent = () => {
         const topFieldsByOrder = response.map((d, i) => {
           let o = orders[i+1]
           // find the maximum topField.value in each element of d
-          let top = d.sort((a,b) => b.topField?.value - a.topField?.value)[0]
+          let top = d.filter(Boolean).sort((a,b) => (b.topField?.value ?? -Infinity) - (a.topField?.value ?? -Infinity))[0]
           // console.log("top", top)
-          if(top.topField.field) {
+          if(top?.topField?.field) {
             o.topField = top.topField
             return {field: top.topField, layer: top.layer, order: o.order, region: o }
           } else {
-            return {field: top.topField, layer: null, order: o.order, region: o }
+            return {field: top?.topField, layer: null, order: o.order, region: o }
           }
         })
-        // console.log("top fields by order", topFieldsByOrder)
-        // let nl = layersData.find(d => d.layer.datasetName == "nucleotides")
-        // let n = nl.data[1]
-        // n.topField = n.field
-        // n.layer = nl.layer
-        let cl = layersData.find(d => d.layer.datasetName == "variants_favor_categorical")
-        let c = cl?.data[1] || {}
-        c.topField = c?.field
-        c.layer = cl?.layer
-        let apcl = layersData.find(d => d.layer.datasetName == "variants_favor_apc")
-        let apc = apcl.data[1]
-        apc.topField = apc.field
-        apc.layer = apcl.layer
-        let gwasl = layersData.find(d => d.layer.datasetName == "variants_gwas")
-        let gwas = gwasl.data[1]
-        gwas.topField = gwas.field
-        gwas.layer = gwasl.layer
-        let csn14 = { path: topFieldsByOrder, variants: [c, apc, gwas].filter(d => !!d) }
+        const variants = selectOrder14CsnVariants(layersData)
+        let csn14 = { path: topFieldsByOrder, variants }
         console.log("csn 14", csn14)
         setCsn(csn14)
       })
@@ -346,24 +341,8 @@ const RegionDetailContent = () => {
   const [o14, setOrder14Data] = useState(null)
   useEffect(() => {
     if(region.order == 14) {
-      let n = layersData.find(d => d.layer.name == "Nucleotides")
-      // console.log("n", n)
-      let c = layersData.find(d => d.layer.datasetName == "variants_favor_categorical")
-      // console.log("c", c)
-      let apc = layersData.find(d => d.layer.datasetName == "variants_favor_apc")
-      // console.log("apc", apc)
-      let gwas = layersData.find(d => d.layer.datasetName == "variants_gwas")
-      if(n && c && apc) {
-        let o14d = {
-          ndata: n.data[1],
-          n,
-          cdata: c.data[1], 
-          c,
-          apcdata: apc.data[1],
-          apc,
-          gwasdata: gwas.data[1],
-          gwas
-        }
+      const o14d = selectOrder14DetailData(layersData)
+      if(o14d) {
         console.log("o14", o14d)
         setOrder14Data(o14d)
       }

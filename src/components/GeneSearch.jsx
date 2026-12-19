@@ -34,9 +34,15 @@ const GeneSearch = memo(({
   const { selected } = SelectedStatesStore();
 
   const filteredOptions = useMemo(() => {
+    const trimmed = searchValue.trim();
+    if (!trimmed) {
+      return [];
+    }
+
+    const query = trimmed.toLowerCase();
     // find the genes that match the input
     const geneOptions = gencode.filter(g =>
-      g.hgnc.toLowerCase().includes(searchValue.toLowerCase())
+      g.hgnc.toLowerCase().includes(query)
     ).map(g => ({
       value: g.hgnc,
       label: geneLabel(g),
@@ -45,21 +51,11 @@ const GeneSearch = memo(({
 
     // Add genomic position option if the input matches the regex
     // and any genes if they also match
-    if (genomicPositionRegex.test(searchValue)) {
+    if (genomicPositionRegex.test(trimmed) || genomicPositionRegex2.test(trimmed)) {
       return [
         {
-          value: searchValue,
-          label: `Genomic Position: ${searchValue}`,
-          isGenomicPosition: true
-        },
-        ...geneOptions,
-        // ...factorOptions
-      ];
-    } else if (genomicPositionRegex2.test(searchValue)) {
-      return [
-        {
-          value: searchValue,
-          label: `Genomic Position: ${searchValue}`,
+          value: trimmed,
+          label: `Genomic Position: ${trimmed}`,
           isGenomicPosition: true
         },
         ...geneOptions,
@@ -67,10 +63,7 @@ const GeneSearch = memo(({
       ];
     }
 
-    return [
-      ...geneOptions,
-      // ...factorOptions
-    ];
+    return geneOptions;
   }, [searchValue]);
 
   const handleSearch = (value) => {
@@ -100,6 +93,7 @@ const GeneSearch = memo(({
       return;
     }
     const selectedOption = filteredOptions.find(option => option.value === value);
+    if (!selectedOption) return;
     console.log("option", selectedOption)
     onSelect(selectedOption);
     setInputValue(selectedOption.label);

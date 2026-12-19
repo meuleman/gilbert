@@ -534,7 +534,7 @@ const LinearGenome = ({
       // we allow for hover thats out of range to indicate at the edges
       if(sx < 0) sx = 0
       if(sx > width) sx = width
-      let gs = getGencodesInView([hover], dataOrder, 100000000)
+      let gs = getGencodesInView([hover], hover.order ?? dataOrder, 100000000)
       // console.log("HOVER", hover)
       let actives = activeRegions.get(hover.chromosome + ":" + hover.i)
       hd = {

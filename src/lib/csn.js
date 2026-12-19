@@ -150,15 +150,18 @@ function createWorker() {
 const workerPool = [];
 const maxWorkers = 1; // Adjust the number of workers as needed
 
-// Initialize the worker pool
-for (let i = 0; i < maxWorkers; i++) {
-  workerPool.push(createWorker());
+function ensureWorkerPool() {
+  while (workerPool.length < maxWorkers) {
+    workerPool.push(createWorker());
+  }
 }
 
 // Function to get an available worker from the pool
 function getAvailableWorker() {
+  ensureWorkerPool();
   return new Promise((resolve) => {
     const checkWorker = () => {
+      ensureWorkerPool();
       for (const worker of workerPool) {
         if (!worker.busy) {
           worker.busy = true;
@@ -191,6 +194,8 @@ async function calculateCrossScaleNarrationInWorker(selected, csnMethod, enrThre
     worker.onerror = function(e) {
       // console.log("worker error:", e)
       worker.terminate()
+      const idx = workerPool.indexOf(worker)
+      if (idx !== -1) workerPool.splice(idx, 1)
       reject(e);
     };
 
