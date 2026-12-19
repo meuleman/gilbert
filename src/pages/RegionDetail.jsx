@@ -12,7 +12,12 @@ import Data from '../lib/data';
 
 import { csnLayerList, csnLayers, variantLayers, countLayers } from '../layers'
 import NucleotideBadges from '../layers/order_14'
-import { selectOrder14CsnVariants, selectOrder14DetailData } from '../lib/order14Detail'
+import {
+  getRegionSelectionKey,
+  resolveOrder14ChannelState,
+  selectOrder14CsnVariants,
+  selectOrder14DetailData,
+} from '../lib/order14Detail'
 
 import LogoNav from '../components/LogoNav';
 import CSNSentence from '../components/Narration/Sentence'
@@ -44,7 +49,23 @@ const RegionDetailContent = () => {
     
   // sim search related state
   const [similarBy, setSimilarBy] = useState('dhs')
-  const [layersData, setLayersData] = useState([])
+  const selectionKey = useMemo(() => getRegionSelectionKey(region), [region])
+  const [layersState, setLayersState] = useState({ selectionKey: null, layers: [] })
+  const layersData = useMemo(
+    () => (layersState.selectionKey === selectionKey ? layersState.layers : []),
+    [layersState, selectionKey]
+  )
+  const [retryCount, setRetryCount] = useState(0)
+  useEffect(() => {
+    const onPopState = () => {
+      if (window.location.pathname === location.pathname && window.location.search === location.search) {
+        setRetryCount((c) => c + 1);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [location.pathname, location.search])
+  const [csn14PathState, setCsn14PathState] = useState({ selectionKey: null, path: null })
   const [crossScaleNarration, setCrossScaleNarration] = useState(null)
   const [crossScaleNarrationUnique, setCrossScaleNarrationUnique] = useState(null)
   const [crossScaleNarrationUnfiltered, setCrossScaleNarrationUnfiltered] = useState([])
@@ -82,137 +103,162 @@ const RegionDetailContent = () => {
   }, []);
 
 
-  const regionRef = useRef(null);
-  const csnMethodRef = useRef(null);
+  const layersRequestIdRef = useRef(0);
+  const csnWorkerRequestIdRef = useRef(0);
+  const csn14RequestIdRef = useRef(0);
 
   useEffect(() => {
-    if(regionRef.current !== region || csnMethodRef.current !== csnMethod) {
-      regionRef.current = region;
-      csnMethodRef.current = csnMethod;
-      console.log("region", region)
-      setInside(getGenesInCell(region, region.order))
-      setOutside(getGenesOverCell(region, region.order))
-      // grab the ranges before and after this region
-      const hilbert = new HilbertChromosome(region.order)
-      const rs = hilbert.fromRange(region.chromosome, region.i - 1, region.i + 1)
-      // console.log("ranges", rs)
-      setRanges(rs)
-      
-      // Update selected zoom order based on region
-      if (region && region.order) {
-        setSelectedOrder(region.order);
-      }
+    if (!region) return;
+    let cancelled = false;
+    const requestId = ++layersRequestIdRef.current;
+    const workerRequestId = ++csnWorkerRequestIdRef.current;
 
-      // fetch data for each layer (include raw order-14 badge layers for detail view)
-      const orderMatchingLayers = csnLayerList.filter(d => d.orders[0] <= region.order && d.orders[1] >= region.order)
-      const candidateLayers = region.order == 14
-        ? [...NucleotideBadges.layers, ...orderMatchingLayers]
-        : orderMatchingLayers
-      const seenDatasetNames = new Set()
-      const matchingLayers = candidateLayers.filter(l => {
-        if (!l || seenDatasetNames.has(l.datasetName)) return false
-        seenDatasetNames.add(l.datasetName)
-        return true
-      })
-      const layersDataResult = Promise.all(matchingLayers.map((layer) => {
-        // console.log("layer", layer)
-        if(layer.layers) {
-          return Promise.all(layer.layers.map(l => fetchData(l, region.order, rs)))
-        } else {
-          return fetchData(layer, region.order, rs)
-        }
-      }))
-      layersDataResult.then((response) => {
-        setLayersData(response.map((d, i) => {
-          const layer = matchingLayers[i]
-          if(layer.layers) {
-            d = layer.combiner(d)
+    console.log("region", region);
+    setLayersState({ selectionKey, layers: [] });
+    setInside(getGenesInCell(region, region.order));
+    setOutside(getGenesOverCell(region, region.order));
+    // grab the ranges before and after this region
+    const hilbert = new HilbertChromosome(region.order);
+    const rs = hilbert.fromRange(region.chromosome, region.i - 1, region.i + 1);
+    setRanges(rs);
+
+    // Update selected zoom order based on region
+    if (region.order) {
+      setSelectedOrder(region.order);
+    }
+
+    // fetch data for each layer (include raw order-14 badge layers for detail view)
+    const orderMatchingLayers = csnLayerList.filter(d => d.orders[0] <= region.order && d.orders[1] >= region.order);
+    const candidateLayers = region.order == 14
+      ? [...NucleotideBadges.layers, ...orderMatchingLayers]
+      : orderMatchingLayers;
+    const seenDatasetNames = new Set();
+    const matchingLayers = candidateLayers.filter(l => {
+      if (!l || seenDatasetNames.has(l.datasetName)) return false;
+      seenDatasetNames.add(l.datasetName);
+      return true;
+    });
+
+    const safeFetchLayer = (layer) =>
+      fetchData(layer, region.order, rs).catch((error) => {
+        console.error(`Error fetching layer ${layer.datasetName}:`, error);
+        const empty = [];
+        empty.order = region.order;
+        empty.metas = [];
+        empty.layerStatusByChrom = { [region.chromosome]: 'failed' };
+        return empty;
+      });
+
+    const layersDataResult = Promise.all(matchingLayers.map((layer) => {
+      if (layer.layers) {
+        return Promise.all(layer.layers.map(l => safeFetchLayer(l)));
+      }
+      return safeFetchLayer(layer);
+    }));
+
+    layersDataResult.then((response) => {
+      if (cancelled || layersRequestIdRef.current !== requestId) return;
+      setLayersState({
+        selectionKey,
+        layers: response.map((d, i) => {
+          const layer = matchingLayers[i];
+          if (layer.layers) {
+            d = layer.combiner(d);
           }
-          let data = d.map(r => {
-            const field = layer.fieldChoice(r)
+          const rows = Array.isArray(d) ? d : [];
+          let data = rows.map(r => {
+            const field = layer.fieldChoice(r);
             return {
               ...r,
               field: field,
               color: layer.fieldColor(field.field)
-            }
-          })
+            };
+          });
           return {
             layer,
             data,
-            meta: d.metas ? d.metas[0] : {},
-            order: d.order
-          }
-        }))
-      })
+            meta: d?.metas ? d.metas[0] : {},
+            order: d?.order ?? region.order,
+            layerStatusByChrom: d?.layerStatusByChrom || null,
+          };
+        }),
+      });
+    });
 
-
-      if(region.order < 14) {
-        calculateCrossScaleNarrationInWorker(rs[1], csnMethod, enrThreshold, csnLayers, variantLayers, countLayers).then(crossScaleResponse => {
-          setCrossScaleNarration(crossScaleResponse)
-          console.log("CSN", crossScaleResponse)
-          let uniques = findUniquePaths(crossScaleResponse.paths)
-          setCrossScaleNarrationUnique(uniques)
-          setMaxUniquePaths(uniques.uniquePaths.length)
-        })
-      } 
+    if (region.order < 14) {
+      setCrossScaleNarration(null);
+      setCrossScaleNarrationUnique(null);
+      setCsn({});
+      calculateCrossScaleNarrationInWorker(rs[1] || rs[0], csnMethod, enrThreshold, csnLayers, variantLayers, countLayers).then(crossScaleResponse => {
+        if (cancelled || csnWorkerRequestIdRef.current !== workerRequestId) return;
+        setCrossScaleNarration(crossScaleResponse);
+        console.log("CSN", crossScaleResponse);
+        let uniques = findUniquePaths(crossScaleResponse.paths);
+        setCrossScaleNarrationUnique(uniques);
+        setMaxUniquePaths(uniques.uniquePaths.length);
+      });
     }
-  }, [region, fetchData, csnMethod, setSelectedOrder]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [region, selectionKey, fetchData, csnMethod, setSelectedOrder, retryCount]);
 
   // We have special logic for making a "CSN" path from order 14
   // it's mostly about finding the highest factor for every region "above" the order 14 region
   // then we grab the layerdata at order 14 and add the variants
   useEffect(() => {
-    if(region.order == 14) {
-      // we calculate the path up from the basepair and fetch each corresponding data
-      // we also fetch the order 14 data
-      const orders = range(14, 3, -1).map(o => {
-        const hilbert = new HilbertChromosome(o)
-        const rs = hilbert.fromRegion(region.chromosome, region.start, region.end-1)[0]
-        return rs
-      })
-      // console.log("orders", orders)
-      const topFieldsAllLayers = Promise.all(orders.slice(1).map(orderRegion => {
-        return Promise.all(csnLayers.map((layer) => {
-          return fetchData(layer, orderRegion.order, [orderRegion])
-            .then((response) => {
-              // top field per segment
-              // console.log(layer, orderRegion.order, orderRegion, "response", response)
-              const topFields = response.map(d => {
-                let topField = layer.fieldChoice(d)
-                // store layer as integer
-                d.layer = layer
-                d.topField = topField
-                return d
-              })
-              return topFields[0]
-            })
-            .catch((error) => {
-              console.error(`Error fetching CSN data: ${error}`);
-              return null
-            })
-          }))
-      }))
-      topFieldsAllLayers.then((response) => {
-        // console.log("top fields all layers response", response)
-        const topFieldsByOrder = response.map((d, i) => {
-          let o = orders[i+1]
-          // find the maximum topField.value in each element of d
-          let top = d.filter(Boolean).sort((a,b) => (b.topField?.value ?? -Infinity) - (a.topField?.value ?? -Infinity))[0]
-          // console.log("top", top)
-          if(top?.topField?.field) {
-            o.topField = top.topField
-            return {field: top.topField, layer: top.layer, order: o.order, region: o }
-          } else {
-            return {field: top?.topField, layer: null, order: o.order, region: o }
-          }
-        })
-        const variants = selectOrder14CsnVariants(layersData)
-        let csn14 = { path: topFieldsByOrder, variants }
-        console.log("csn 14", csn14)
-        setCsn(csn14)
-      })
+    if (!region || region.order != 14) {
+      setCsn14PathState({ selectionKey: null, path: null });
+      return;
     }
-  }, [region, layersData])
+    let cancelled = false;
+    const requestId = ++csn14RequestIdRef.current;
+    setCsn14PathState({ selectionKey, path: null });
+
+    // we calculate the path up from the basepair and fetch each corresponding data
+    const orders = range(14, 3, -1).map(o => {
+      const hilbert = new HilbertChromosome(o);
+      const rs = hilbert.fromRegion(region.chromosome, region.start, region.end - 1)[0];
+      return rs;
+    });
+    const topFieldsAllLayers = Promise.all(orders.slice(1).map(orderRegion => {
+      return Promise.all(csnLayers.map((layer) => {
+        return fetchData(layer, orderRegion.order, [orderRegion])
+          .then((response) => {
+            const topFields = response.map(d => {
+              let topField = layer.fieldChoice(d);
+              d.layer = layer;
+              d.topField = topField;
+              return d;
+            });
+            return topFields[0];
+          })
+          .catch((error) => {
+            console.error(`Error fetching CSN data: ${error}`);
+            return null;
+          });
+      }));
+    }));
+    topFieldsAllLayers.then((response) => {
+      if (cancelled || csn14RequestIdRef.current !== requestId) return;
+      const topFieldsByOrder = response.map((d, i) => {
+        let o = orders[i + 1];
+        let top = d.filter(Boolean).sort((a, b) => (b.topField?.value ?? -Infinity) - (a.topField?.value ?? -Infinity))[0];
+        if (top?.topField?.field) {
+          o.topField = top.topField;
+          return { field: top.topField, layer: top.layer, order: o.order, region: o };
+        } else {
+          return { field: top?.topField, layer: null, order: o.order, region: o };
+        }
+      });
+      setCsn14PathState({ selectionKey, path: topFieldsByOrder });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [region, selectionKey, fetchData, retryCount]);
 
   const [csn, setCsn] = useState({})
   const [hoveredCsn, setHoveredCsn] = useState({})
@@ -338,16 +384,24 @@ const RegionDetailContent = () => {
     })
   }, [setNodeFilter])
 
-  const [o14, setOrder14Data] = useState(null)
-  useEffect(() => {
-    if(region.order == 14) {
-      const o14d = selectOrder14DetailData(layersData)
-      if(o14d) {
-        console.log("o14", o14d)
-        setOrder14Data(o14d)
+  const o14 = useMemo(() => {
+    if (!region || region.order != 14) return null;
+    if (layersState.selectionKey !== selectionKey || !layersState.layers.length) return null;
+    return selectOrder14DetailData(layersState.layers, region);
+  }, [region, selectionKey, layersState]);
+
+  const activeCsn = useMemo(() => {
+    if (region?.order == 14) {
+      if (csn14PathState.selectionKey !== selectionKey || !csn14PathState.path) {
+        return {};
       }
+      return {
+        path: csn14PathState.path,
+        variants: selectOrder14CsnVariants(layersData, region),
+      };
     }
-  }, [region, layersData])
+    return csn;
+  }, [region, selectionKey, csn14PathState, layersData, csn]);
 
   const [powerData, setPowerData] = useState(null)
 
@@ -359,21 +413,34 @@ const RegionDetailContent = () => {
     "GWAS": "#39A939"
   }
 
+  function getNucleotideDisplay(channel) {
+    if (!channel) return "Unavailable";
+    if (channel.status === "failed") return "Load error";
+    if (channel.status === "clipped") return "N/A (chrom end)";
+    if (channel.status === "ok" && channel.point?.bytes) {
+      const base = decoder.decode(channel.point.bytes)[0];
+      if (base) return base;
+    }
+    return "Unavailable";
+  }
+
   function getProteinFunction(d) {
-    if(d["SIFT: deleterious"]) return 3
-    if(d["PolyPhen: probably damaging"]) return 2
-    if(d["PolyPhen: possibly damaging"]) return 1
-    return 0
+    if (!d) return undefined;
+    if (d["SIFT: deleterious"]) return 3;
+    if (d["PolyPhen: probably damaging"]) return 2;
+    if (d["PolyPhen: possibly damaging"]) return 1;
+    return 0;
   }
   function getClinVarSig(d) {
-    let keys = Object.keys(d)
-    for(let i = 0; i < keys.length; i++) {
-      let k = keys[i]
-      if((k.indexOf("ClinVar Sig") >= 0) && d[k]) {
-        return d[k]
+    if (!d) return undefined;
+    let keys = Object.keys(d);
+    for (let i = 0; i < keys.length; i++) {
+      let k = keys[i];
+      if ((k.indexOf("ClinVar Sig") >= 0) && d[k]) {
+        return d[k];
       }
     }
-    return 0
+    return 0;
   }
 
   return (
@@ -394,58 +461,125 @@ const RegionDetailContent = () => {
           <div className="section-content">
             Order: {region.order}
             {/* {JSON.stringify(region)} */}
-            {o14 && <div className="order-14-data">
-              <span className="nucleotides">
-                Nucleotide: {decoder.decode(o14.ndata.bytes)[0]}
-              </span>
-              <div className="badge-prototype">
-                Badge Prototype:<br></br>
-                Protein Function: <span style={{color: badgeColors["Protein Function"]}}>{getProteinFunction(o14.cdata.data) ? "⏺" : ""}</span><br></br>
-                ClinVar Sig: <span style={{color: badgeColors["ClinVar Sig"]}}>{getClinVarSig(o14.cdata.data) ? "⏺" : ""}</span><br></br>
-                Conservation: <span style={{color: badgeColors["Conservation"]}}>{o14.apcdata.data["apc_conservation_v2"] ? "⏺" : ""}</span><br></br>
-                GWAS: <span style={{color: badgeColors["GWAS"]}}>{o14.gwasdata.data.max_value ? "⏺" : ""}</span>
+            {o14 && (() => {
+              const { isSexChrom, isMhc } = o14.coverage;
+              const catData = o14.categorical.status === "ok" ? o14.categorical.point?.data : null;
+              const apcData = o14.apc.status === "ok" ? o14.apc.point?.data : null;
+              const gwasData = o14.gwas.status === "ok" ? o14.gwas.point?.data : null;
 
-              </div>
-              <span className="categorical">
-                <h4>FAVOR Categorical</h4>
-                {Object.keys(o14.cdata.data).map(factor => {
-                  let color = o14.c.layer.fieldColor(factor)
-                  let value = o14.cdata.data[factor]
-                  return <div className="factor" key={factor} style={{opacity: value > 0 ? 1 : 0.35, backgroundColor: value > 0 ? "white" : "#f0f0f0"}}>
-                    <b style={{color}}>{factor}</b><span> {value} </span>
-                  </div>
-                })}
-              </span>
-              <span className="apc">
-                <h4>FAVOR aPC</h4>
-                {Object.keys(o14.apcdata.data).map(factor => {
-                  let color = o14.apc.layer.fieldColor(factor)
-                  let value = o14.apcdata.data[factor]
-                  return <div className="factor" key={factor} style={{opacity: value > 0 ? 1 : 0.35, backgroundColor: value > 0 ? "white" : "#f0f0f0"}}>
-                    <b style={{color}}>{factor}</b><span> {value.toFixed(2)} </span>
-                  </div>
-                })}
-              </span>
-              <span className="gwas">
-                <h4>GWAS</h4>
-                {[o14.gwasdata].map(d => {
-                  let fieldIndex = o14.gwasdata.data.max_field
-                  let field = o14.gwas.layer.fieldColor.domain()[fieldIndex]
-                  let value = o14.gwasdata.data.max_value
-                  return <div key={field}className="factor" style={{opacity: value > 0 ? 1 : 0.35, backgroundColor: value > 0 ? "white" : "#f0f0f0"}}>
-                    {value > 0 ? <b style={{color: o14.gwas.layer.fieldColor(field)}}>{field}</b>:""}<span> {value.toFixed(2)} </span>
+              const badgeRows = [
+                {
+                  label: "Protein Function",
+                  state: resolveOrder14ChannelState(getProteinFunction(catData), o14.categorical.status, { isSexChrom }),
+                },
+                {
+                  label: "ClinVar Sig",
+                  state: resolveOrder14ChannelState(getClinVarSig(catData), o14.categorical.status, { isSexChrom }),
+                },
+                {
+                  label: "Conservation",
+                  state: resolveOrder14ChannelState(apcData?.["apc_conservation_v2"], o14.apc.status, { isSexChrom }),
+                },
+                {
+                  label: "GWAS",
+                  state: resolveOrder14ChannelState(gwasData?.max_value, o14.gwas.status, { isSexChrom, isMhcExcluded: isMhc }),
+                },
+              ];
 
+              const hasRetryableError = [
+                o14.nucleotide.status,
+                o14.categorical.sectionState.status,
+                o14.apc.sectionState.status,
+                o14.gwas.sectionState.status,
+              ].some((s) => s === "failed" || s === "unavailable");
+
+              return (
+                <div className="order-14-data" data-selection-key={o14.selectionKey || ""}>
+                  <span className="nucleotides">
+                    Nucleotide: {getNucleotideDisplay(o14.nucleotide)}
+                  </span>
+                  {hasRetryableError && (
+                    <button
+                      type="button"
+                      className="order-14-retry"
+                      style={{ marginLeft: "8px" }}
+                      onClick={() => setRetryCount((c) => c + 1)}
+                    >
+                      Retry failed layers
+                    </button>
+                  )}
+                  <div className="badge-prototype">
+                    Badge Prototype:<br></br>
+                    {badgeRows.map(({ label, state }) => (
+                      <div
+                        key={label}
+                        style={{ color: state.isError ? "#b45309" : state.active ? "black" : "gray" }}
+                      >
+                        {label}:{" "}
+                        <span style={{ color: badgeColors[label] }}>{state.active ? "⏺" : ""}</span>{" "}
+                        {state.status === "ok" ? showFloat(state.value) : state.text}
+                      </div>
+                    ))}
                   </div>
-                })}
-                {/* {Object.keys(o14.gwasdata.data).map(factor => {
-                  let color = "black"//o14.gwas.layer.fieldColor(factor)
-                  let value = o14.gwasdata.data[factor]
-                  return <div className="factor" key={factor} style={{opacity: value > 0 ? 1 : 0.35, backgroundColor: value > 0 ? "white" : "#f0f0f0"}}>
-                    <b style={{color}}>{factor}</b><span> {value.toFixed(2)} </span>
-                  </div>
-                })} */}
-              </span>
-            </div>}
+                  <span className="categorical">
+                    <h4>FAVOR Categorical</h4>
+                    {o14.categorical.sectionState.status === "ok" && catData ? (
+                      Object.keys(catData).map(factor => {
+                        let color = o14.categorical.entry.layer.fieldColor(factor);
+                        let value = catData[factor];
+                        return <div className="factor" key={factor} style={{opacity: value > 0 ? 1 : 0.35, backgroundColor: value > 0 ? "white" : "#f0f0f0"}}>
+                          <b style={{color}}>{factor}</b><span> {value} </span>
+                        </div>;
+                      })
+                    ) : (
+                      <div
+                        className="factor factor-status"
+                        style={{ color: o14.categorical.sectionState.isError ? "#b45309" : "gray" }}
+                      >
+                        {o14.categorical.sectionState.text}
+                      </div>
+                    )}
+                  </span>
+                  <span className="apc">
+                    <h4>FAVOR aPC</h4>
+                    {o14.apc.sectionState.status === "ok" && apcData ? (
+                      Object.keys(apcData).map(factor => {
+                        let color = o14.apc.entry.layer.fieldColor(factor);
+                        let value = apcData[factor];
+                        return <div className="factor" key={factor} style={{opacity: value > 0 ? 1 : 0.35, backgroundColor: value > 0 ? "white" : "#f0f0f0"}}>
+                          <b style={{color}}>{factor}</b><span> {value.toFixed(2)} </span>
+                        </div>;
+                      })
+                    ) : (
+                      <div
+                        className="factor factor-status"
+                        style={{ color: o14.apc.sectionState.isError ? "#b45309" : "gray" }}
+                      >
+                        {o14.apc.sectionState.text}
+                      </div>
+                    )}
+                  </span>
+                  <span className="gwas">
+                    <h4>GWAS</h4>
+                    {o14.gwas.sectionState.status === "ok" && gwasData ? (() => {
+                      let fieldIndex = gwasData.max_field;
+                      let field = o14.gwas.entry.layer.fieldColor.domain()[fieldIndex];
+                      let value = gwasData.max_value;
+                      return <div key={field || "gwas"} className="factor" style={{opacity: value > 0 ? 1 : 0.35, backgroundColor: value > 0 ? "white" : "#f0f0f0"}}>
+                        {value > 0 && field ? <b style={{color: o14.gwas.entry.layer.fieldColor(field)}}>{field}</b> : ""}<span> {value.toFixed(2)} </span>
+                      </div>;
+                    })() : (
+                      <div
+                        className="factor factor-status"
+                        style={{ color: o14.gwas.sectionState.isError ? "#b45309" : "gray" }}
+                      >
+                        {o14.gwas.sectionState.text}
+                      </div>
+                    )}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -551,7 +685,7 @@ const RegionDetailContent = () => {
             </div>
             </div> : null }
             <CSNSentence
-              crossScaleNarration={csn}
+              crossScaleNarration={activeCsn}
               order={region.order}
             />
             <div className="thumbs">
