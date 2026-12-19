@@ -186,7 +186,7 @@ export default async function calculateCrossScaleNarration(selected, csnMethod='
     }))
 
     // also collect variant data for selected range at order 14
-    let variantTopFields = Promise.all(variantLayers.map((layer, l) => {
+    let variantTopFields = Promise.all(variantLayers.filter(Boolean).map((layer, l) => {
       // get range
       const order = 14
       const orderRange = getRange(selected, order)
@@ -375,7 +375,9 @@ export default async function calculateCrossScaleNarration(selected, csnMethod='
             topLeafPaths[i]['variants'] = variants
             // increase node's score depending on chosen variant
             let categoricalVariants = variants.filter(d => d.layerDataset == "variants_favor_categorical_rank")
-            let gwasVariants = variants.filter(d => d.layerDataset == "variants_gwas_rank")
+            let gwasVariants = variants.filter(
+              d => d.layerDataset == "ukbb_94_traits" || d.layerDataset == "variants_gwas_rank"
+            )
             let apcVariants = variants.filter(d => d.layerDataset == "variants_favor_apc_rank")
             if(categoricalVariants.length) {
               score += categoricalVariants.sort((a,b) => b.topField.value - a.topField.value)[0].topField.value

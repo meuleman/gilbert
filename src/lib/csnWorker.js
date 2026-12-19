@@ -12,6 +12,7 @@ import repeats_rank_occ from "../layers/repeats_rank_occ";
 import variants_rank_categorical from "../layers/variants_rank_categorical";
 import variants_rank_apc from "../layers/variants_rank_apc";
 import variants_rank_gwas from "../layers/variants_rank_gwas";
+import variants_ukbb_94 from "../layers/variants_ukbb_94";
 import dhs_components_enr_counts from '../layers/dhs_components_enr_counts';
 import chromatin_states_enr_counts from '../layers/chromatin_states_enr_counts';
 import tf_motifs_1en6_enr_top10_counts from '../layers/tf_motifs_1en6_enr_top10_counts';
@@ -37,6 +38,7 @@ const referenceLayers = [
   variants_rank_categorical,
   variants_rank_apc,
   variants_rank_gwas,
+  variants_ukbb_94,
 ]
 
 onmessage = async function(e) {
@@ -46,9 +48,9 @@ onmessage = async function(e) {
   function deserializeLayer(l) {
     return referenceLayers.find(d => d.datasetName == l)
   }
-  const lyrs = layers.map(deserializeLayer)
-  const vlyrs = variantLayers.map(deserializeLayer)
-  const clyrs = countLayers.map(deserializeLayer)
+  const lyrs = (layers || []).map(deserializeLayer).filter(Boolean)
+  const vlyrs = (variantLayers || []).map(deserializeLayer).filter(Boolean)
+  const clyrs = (countLayers || []).map(deserializeLayer).filter(Boolean)
   let fltrs = null
   if(filters) {
     fltrs = Object.keys(filters).filter(k => k !== "userTriggered").map(k => {

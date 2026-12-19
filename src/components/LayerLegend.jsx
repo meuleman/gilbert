@@ -85,20 +85,29 @@ const LayerLegend = ({
     }
   }, [topFactorData, data, hover, selected, maxNumFactors]);
 
+  const canSelectFactor = (
+    typeof handleFactorClick === 'function' &&
+    Array.isArray(SBFFactors) &&
+    SBFFactors.length > 0
+  );
+
   const handleClick = (factor) => {
-    if (SBFFactors) {
-      const factorInd = SBFFactorNames.indexOf(factor);
-      const SBFFactorInd = SBFFactors[factorInd].ind;
-      let newSBFIndices = searchByFactorInds;
-      if (newSBFIndices.includes(SBFFactorInd)) {
-        newSBFIndices = newSBFIndices.filter((ind) => ind !== SBFFactorInd);
-      } else {
-        newSBFIndices.push(SBFFactorInd);
-      }
-      const currentMetricFactorInds = SBFFactors.map(d => d.ind);
-      newSBFIndices = newSBFIndices.filter(i => currentMetricFactorInds.includes(i));
-      handleFactorClick(newSBFIndices);
+    if (!canSelectFactor) {
+      return;
     }
+    const factorInd = SBFFactorNames.indexOf(factor);
+    const mapping = factorInd >= 0 ? SBFFactors[factorInd] : null;
+    if (!mapping || mapping.ind === undefined) {
+      return;
+    }
+    const SBFFactorInd = mapping.ind;
+    const baseIndices = Array.isArray(searchByFactorInds) ? [...searchByFactorInds] : [];
+    let newSBFIndices = baseIndices.includes(SBFFactorInd)
+      ? baseIndices.filter((ind) => ind !== SBFFactorInd)
+      : [...baseIndices, SBFFactorInd];
+    const currentMetricFactorInds = SBFFactors.map(d => d.ind);
+    newSBFIndices = newSBFIndices.filter(i => currentMetricFactorInds.includes(i));
+    handleFactorClick(newSBFIndices);
   }
 
   if (!show || factorsToShow.length === 0) {
@@ -114,7 +123,7 @@ const LayerLegend = ({
         {factorsToShow.map((f) => (
           <li key={f}
             className="relative grid grid-cols-[max-content_minmax(0,max-content)] gap-y-3.5 gap-x-2 items-center"
-            onClick={() => handleClick(f)}
+            onClick={canSelectFactor ? () => handleClick(f) : undefined}
           >
             <span
               className="inline-block size-3 border"
